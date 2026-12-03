@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mathlol deployment health check</title>
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; max-width: 760px; margin: 3rem auto; padding: 0 1rem; color: #202124; }
+    h1 { font-size: 1.6rem; }
+    li { margin: .6rem 0; }
+    .pass { color: #137333; }
+    .fail { color: #b3261e; }
+    .note { color: #5f6368; }
+    button { padding: .55rem .85rem; }
+  </style>
+</head>
+<body>
+  <h1>Eaglercraft deployment health check</h1>
+  <p>This checks that the deployed game files load and looks for the reported <code>eag-inline-sounds</code> identifier.</p>
+  <button id="run" type="button">Run again</button>
+  <ul id="results" aria-live="polite"><li>Checking deployment…</li></ul>
+  <p class="note">A matching identifier is not proof that the embedded payload is intact or decodable. This page can detect missing files or an absent identifier, but the game runtime remains the definitive payload validation.</p>
+  <p><a href="./">Return to the game</a></p>
+
+  <script>
+    const results = document.querySelector("#results");
+    const payloadId = "eag-inline-sounds";
+    const files = ["./index.html", "./assets.js"];
+
+    function report(message, passed) {
+      const item = document.createElement("li");
+      item.className = passed ? "pass" : "fail";
+      item.textContent = `${passed ? "PASS" : "FAIL"}: ${message}`;
+      results.append(item);
+    }
+
+    async function containsMarker(response, marker) {
+      if (!response.body || !response.body.getReader) {
+        return (await response.text()).includes(marker);
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let tail = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) return false;
+        const text = tail + decoder.decode(value, { stream: true });
+        if (text.includes(marker)) {
+          await reader.cancel();
+          return true;
+        }
+        tail = text.slice(-(marker.length - 1));
+      }
+    }
+
+    async function runCheck() {
+      results.replaceChildren();
+      let markerFound = false;
+      for (const file of files) {
+        try {
+          const response = await fetch(file, { cache: "no-store" });
+          if (!response.ok) {
+            report(`${file} returned HTTP ${response.status}`, false);
+            continue;
+          }
+          report(`${file} is reachable (HTTP ${response.status})`, true);
+          if (await containsMarker(response, payloadId)) markerFound = true;
+        } catch (error) {
+          report(`${file} could not be fetched: ${error.message}`, false);
+        }
+      }
+      report(
+        markerFound
+          ? `the text identifier "${payloadId}" occurs in a deployed file (presence only; payload integrity is not verified)`
+          : `the text identifier "${payloadId}" was not found in the deployed files; verify the single-file build and deployment`,
+        markerFound
+      );
+    }
+
+    document.querySelector("#run").addEventListener("click", runCheck);
+    runCheck();
+  </script>
+</body>
+</html>
